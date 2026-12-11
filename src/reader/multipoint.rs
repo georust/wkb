@@ -1,7 +1,7 @@
 use crate::common::Dimension;
 use crate::error::{WkbError, WkbResult};
 use crate::reader::point::Point;
-use crate::reader::util::{has_srid, read_u32_at};
+use crate::reader::util::{has_srid, read_byte_order, read_u32_at};
 use crate::reader::HEADER_BYTES;
 use crate::Endianness;
 use geo_traits::MultiPointTrait;
@@ -50,7 +50,7 @@ impl<'a> MultiPoint<'a> {
         // convert them without handling an error.
         for i in 0..num_points {
             let point_offset = multipoint.point_offset(i as u64) as usize;
-            let point_byte_order = Endianness::try_from(buf[point_offset])?;
+            let point_byte_order = read_byte_order(&buf[point_offset..])?;
             // Points are read at a fixed stride, so a point with its own SRID can't be read.
             if has_srid(&buf[point_offset..], point_byte_order)? {
                 return Err(WkbError::General(

@@ -1,9 +1,9 @@
 use geo_traits::to_geo::ToGeoGeometry;
 use geo_traits::{
-    CoordTrait, Dimensions, GeometryTrait, LineStringTrait, MultiPointTrait, PointTrait,
-    PolygonTrait,
+    CoordTrait, Dimensions, GeometryTrait, LineStringTrait, MultiLineStringTrait, MultiPointTrait,
+    MultiPolygonTrait, PointTrait, PolygonTrait,
 };
-use geo_types::{polygon, Geometry};
+use geo_types::{line_string, polygon, Geometry};
 
 use crate::reader::read_wkb;
 use crate::writer::{
@@ -260,37 +260,61 @@ fn round_trip_multi_point() {
     assert_eq!(Geometry::MultiPoint(orig), retour.to_geometry());
 }
 
+/// WKB type codes of the multi geometries.
+const MULTI_POINT: u32 = 4;
+const MULTI_LINE_STRING: u32 = 5;
+const MULTI_POLYGON: u32 = 6;
+/// Added to a 2D type code for its ISO WKB Z variant, e.g. 1005 = `MultiLineString Z`.
+const Z: u32 = 1000;
+
+/// Push `value` to `buf` in `byte_order`.
+fn push_u32(buf: &mut Vec<u8>, byte_order: Endianness, value: u32) {
+    match byte_order {
+        Endianness::BigEndian => buf.extend_from_slice(&value.to_be_bytes()),
+        Endianness::LittleEndian => buf.extend_from_slice(&value.to_le_bytes()),
+    }
+}
+
+/// Write a multi geometry header in `parent_byte_order`, followed by `children`, each of which
+/// carries its own byte order.
+fn mixed_endian_multi(
+    parent_byte_order: Endianness,
+    type_code: u32,
+    children: &[Vec<u8>],
+) -> Vec<u8> {
+    let mut buf = vec![parent_byte_order.into()];
+    push_u32(&mut buf, parent_byte_order, type_code);
+    push_u32(&mut buf, parent_byte_order, children.len() as u32);
+    for child in children {
+        buf.extend_from_slice(child);
+    }
+    buf
+}
+
+/// The other byte order.
+fn flip(byte_order: Endianness) -> Endianness {
+    match byte_order {
+        Endianness::BigEndian => Endianness::LittleEndian,
+        Endianness::LittleEndian => Endianness::BigEndian,
+    }
+}
+
 #[test]
 fn read_mixed_endian_multi_point() {
     for (parent_byte_order, child_byte_order) in [
         (Endianness::LittleEndian, Endianness::BigEndian),
         (Endianness::BigEndian, Endianness::LittleEndian),
     ] {
-        let mut buf = vec![parent_byte_order.into()];
-        match parent_byte_order {
-            Endianness::BigEndian => {
-                buf.extend_from_slice(&4_u32.to_be_bytes());
-                buf.extend_from_slice(&1_u32.to_be_bytes());
-            }
-            Endianness::LittleEndian => {
-                buf.extend_from_slice(&4_u32.to_le_bytes());
-                buf.extend_from_slice(&1_u32.to_le_bytes());
-            }
-        }
-
-        buf.push(child_byte_order.into());
-        match child_byte_order {
-            Endianness::BigEndian => {
-                buf.extend_from_slice(&1_u32.to_be_bytes());
-                buf.extend_from_slice(&1.0_f64.to_be_bytes());
-                buf.extend_from_slice(&2.0_f64.to_be_bytes());
-            }
-            Endianness::LittleEndian => {
-                buf.extend_from_slice(&1_u32.to_le_bytes());
-                buf.extend_from_slice(&1.0_f64.to_le_bytes());
-                buf.extend_from_slice(&2.0_f64.to_le_bytes());
-            }
-        }
+        let mut child = Vec::new();
+        write_point(
+            &mut child,
+            &geo_types::Point::new(1.0, 2.0),
+            &WriteOptions {
+                endianness: child_byte_order,
+            },
+        )
+        .unwrap();
+        let buf = mixed_endian_multi(parent_byte_order, MULTI_POINT, &[child]);
 
         let wkb = read_wkb(&buf).unwrap();
         let geo_traits::GeometryType::MultiPoint(multi_point) = wkb.as_type() else {
@@ -307,6 +331,158 @@ fn read_mixed_endian_multi_point() {
                 1.0, 2.0,
             )]))
         );
+    }
+}
+
+#[test]
+fn read_mixed_endian_multi_line_string() {
+    // Children of different lengths, so that a wrong offset for the next child shows.
+    let line_strings = [
+        linestring_2d(),
+        line_string![(x: 5., y: 6.), (x: 7., y: 8.), (x: 9., y: 10.)],
+        linestring_2d(),
+    ];
+    for parent_byte_order in [Endianness::LittleEndian, Endianness::BigEndian] {
+        // One child, and three children whose byte order alternates, starting with the other one.
+        for count in [1, 3] {
+            let child_byte_orders: Vec<_> = (0..count)
+                .map(|i| {
+                    if i % 2 == 0 {
+                        flip(parent_byte_order)
+                    } else {
+                        parent_byte_order
+                    }
+                })
+                .collect();
+            let children: Vec<_> = line_strings
+                .iter()
+                .zip(&child_byte_orders)
+                .map(|(line_string, &endianness)| {
+                    let mut child = Vec::new();
+                    write_line_string(&mut child, line_string, &WriteOptions { endianness })
+                        .unwrap();
+                    child
+                })
+                .collect();
+            let buf = mixed_endian_multi(parent_byte_order, MULTI_LINE_STRING, &children);
+
+            let wkb = read_wkb(&buf).unwrap();
+            let geo_traits::GeometryType::MultiLineString(multi_line_string) = wkb.as_type() else {
+                panic!("Expected MultiLineString");
+            };
+            for (i, &child_byte_order) in child_byte_orders.iter().enumerate() {
+                let line_string = multi_line_string.line_string(i).unwrap();
+                assert_eq!(line_string.byte_order(), child_byte_order);
+            }
+            assert_eq!(
+                wkb.to_geometry(),
+                Geometry::MultiLineString(geo_types::MultiLineString::new(
+                    line_strings[..count].to_vec()
+                ))
+            );
+        }
+    }
+}
+
+#[test]
+fn read_mixed_endian_multi_polygon() {
+    // Children of different sizes, so that a wrong offset for the next child shows.
+    let polygons = [
+        polygon_2d_with_interior(),
+        polygon_2d(),
+        polygon_2d_with_interior(),
+    ];
+    for parent_byte_order in [Endianness::LittleEndian, Endianness::BigEndian] {
+        // One child, and three children whose byte order alternates, starting with the other one.
+        for count in [1, 3] {
+            let child_byte_orders: Vec<_> = (0..count)
+                .map(|i| {
+                    if i % 2 == 0 {
+                        flip(parent_byte_order)
+                    } else {
+                        parent_byte_order
+                    }
+                })
+                .collect();
+            let children: Vec<_> = polygons
+                .iter()
+                .zip(&child_byte_orders)
+                .map(|(polygon, &endianness)| {
+                    let mut child = Vec::new();
+                    write_polygon(&mut child, polygon, &WriteOptions { endianness }).unwrap();
+                    child
+                })
+                .collect();
+            let buf = mixed_endian_multi(parent_byte_order, MULTI_POLYGON, &children);
+
+            let wkb = read_wkb(&buf).unwrap();
+            let geo_traits::GeometryType::MultiPolygon(multi_polygon) = wkb.as_type() else {
+                panic!("Expected MultiPolygon");
+            };
+            for (i, &child_byte_order) in child_byte_orders.iter().enumerate() {
+                // A ring has no byte order of its own: it uses its polygon's.
+                let polygon = multi_polygon.polygon(i).unwrap();
+                assert_eq!(polygon.exterior().unwrap().byte_order(), child_byte_order);
+                for interior in polygon.interiors() {
+                    assert_eq!(interior.byte_order(), child_byte_order);
+                }
+            }
+            assert_eq!(
+                wkb.to_geometry(),
+                Geometry::MultiPolygon(geo_types::MultiPolygon::new(polygons[..count].to_vec()))
+            );
+        }
+    }
+}
+
+#[test]
+fn read_mixed_endian_multi_line_string_z() {
+    // Built by hand: the writer takes its dimension from the geometry, and geo-types is 2D only.
+    let line_strings: [Vec<[f64; 3]>; 3] = [
+        vec![[1., 2., 3.], [4., 5., 6.]],
+        vec![[7., 8., 9.], [10., 11., 12.], [13., 14., 15.]],
+        vec![[16., 17., 18.], [19., 20., 21.]],
+    ];
+    for parent_byte_order in [Endianness::LittleEndian, Endianness::BigEndian] {
+        let child_byte_orders = [
+            flip(parent_byte_order),
+            parent_byte_order,
+            flip(parent_byte_order),
+        ];
+        let children: Vec<_> = line_strings
+            .iter()
+            .zip(child_byte_orders)
+            .map(|(coords, byte_order)| {
+                // A `LineString Z`: byte order, type 1002, number of points, then x, y, z each.
+                let mut child = vec![byte_order.into()];
+                push_u32(&mut child, byte_order, 2 + Z);
+                push_u32(&mut child, byte_order, coords.len() as u32);
+                for value in coords.iter().flatten() {
+                    match byte_order {
+                        Endianness::BigEndian => child.extend_from_slice(&value.to_be_bytes()),
+                        Endianness::LittleEndian => child.extend_from_slice(&value.to_le_bytes()),
+                    }
+                }
+                child
+            })
+            .collect();
+        let buf = mixed_endian_multi(parent_byte_order, MULTI_LINE_STRING + Z, &children);
+
+        let wkb = read_wkb(&buf).unwrap();
+        assert_eq!(wkb.dim(), Dimensions::Xyz);
+        let geo_traits::GeometryType::MultiLineString(multi_line_string) = wkb.as_type() else {
+            panic!("Expected MultiLineString");
+        };
+        assert_eq!(multi_line_string.num_line_strings(), line_strings.len());
+        for (i, (coords, byte_order)) in line_strings.iter().zip(child_byte_orders).enumerate() {
+            let line_string = multi_line_string.line_string(i).unwrap();
+            assert_eq!(line_string.byte_order(), byte_order);
+            let read: Vec<[f64; 3]> = line_string
+                .coords()
+                .map(|coord| [coord.x(), coord.y(), coord.nth_or_panic(2)])
+                .collect();
+            assert_eq!(&read, coords);
+        }
     }
 }
 

@@ -1,7 +1,11 @@
 use byteorder::{BigEndian, LittleEndian};
 
 use crate::reader::HEADER_BYTES;
-use crate::{common::WkbGeometryCode, error::WkbError, Endianness};
+use crate::{
+    common::WkbGeometryCode,
+    error::{WkbError, WkbResult},
+    Endianness,
+};
 use std::io::{Error, ErrorKind};
 
 /// Smallest on-wire size of a full WKB sub-geometry: a 5-byte header (byte order + geometry
@@ -54,6 +58,15 @@ pub(crate) fn read_u32_at(buf: &[u8], offset: u64, byte_order: Endianness) -> Re
 #[cold]
 pub(crate) fn unexpected_eof() -> Error {
     Error::new(ErrorKind::UnexpectedEof, "failed to fill whole buffer")
+}
+
+/// Read the byte order from the first byte of a WKB geometry.
+///
+/// Every geometry, including each child of a multi geometry or collection, starts with its own
+/// byte order, which may differ from its parent's.
+#[inline]
+pub(crate) fn read_byte_order(buf: &[u8]) -> WkbResult<Endianness> {
+    Endianness::try_from(*buf.first().ok_or_else(unexpected_eof)?)
 }
 
 /// Return `true` if this WKB item is EWKB and has an embedded SRID

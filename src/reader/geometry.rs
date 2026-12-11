@@ -1,11 +1,10 @@
 use crate::common::{Dimension, WkbGeometryCode, WkbType};
 use crate::error::WkbResult;
-use crate::reader::util::{read_u32_at, unexpected_eof};
+use crate::reader::util::{read_byte_order, read_u32_at};
 use crate::reader::{
     GeometryCollection, GeometryType, LineString, MultiLineString, MultiPoint, MultiPolygon, Point,
     Polygon,
 };
-use crate::Endianness;
 use geo_traits::{
     Dimensions, GeometryTrait, UnimplementedLine, UnimplementedRect, UnimplementedTriangle,
 };
@@ -124,7 +123,7 @@ pub(crate) enum WkbInner<'a> {
 
 impl<'a> WkbInner<'a> {
     fn try_new(buf: &'a [u8], depth: usize) -> WkbResult<Self> {
-        let byte_order = Endianness::try_from(*buf.first().ok_or_else(unexpected_eof)?)?;
+        let byte_order = read_byte_order(buf)?;
         let wkb_type = WkbGeometryCode::new(read_u32_at(buf, 1, byte_order)?).get_type()?;
 
         let out = match wkb_type {
