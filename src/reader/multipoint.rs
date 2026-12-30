@@ -112,6 +112,7 @@ impl<'a> MultiPointTrait for MultiPoint<'a> {
         self.num_points as usize
     }
 
+    #[inline]
     unsafe fn point_unchecked(&self, i: usize) -> Self::InnerPointType<'_> {
         self.point_at(i)
     }
@@ -127,6 +128,7 @@ impl<'a> MultiPointTrait for &MultiPoint<'a> {
         self.num_points as usize
     }
 
+    #[inline]
     unsafe fn point_unchecked(&self, i: usize) -> Self::InnerPointType<'_> {
         (*self).point_at(i)
     }

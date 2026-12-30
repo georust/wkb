@@ -192,6 +192,7 @@ pub enum Endianness {
 impl TryFrom<u8> for Endianness {
     type Error = WkbError;
 
+    #[inline]
     fn try_from(value: u8) -> Result<Self, Self::Error> {
         match value {
             0 => Ok(Self::BigEndian),

@@ -20,10 +20,12 @@ pub struct Point<'a> {
 }
 
 impl<'a> Point<'a> {
+    #[inline]
     pub(crate) fn new(buf: &'a [u8], byte_order: Endianness, dim: Dimension) -> Self {
         Self::try_new(buf, byte_order, dim).unwrap()
     }
 
+    #[inline]
     pub(crate) fn try_new(
         buf: &'a [u8],
         byte_order: Endianness,
