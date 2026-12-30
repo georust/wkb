@@ -11,7 +11,6 @@
 - Store the point count of `reader::LineString`, `reader::LinearRing` and `reader::MultiPoint` as a `u32`, shrinking each by 8 bytes on 64-bit platforms.
 - Reject geometry type codes 8 and above, such as a Triangle (17), when reading. Previously the type was read as `code & 0x7`, so these codes parsed as another type: a Triangle as a Point (#104).
 - Read coordinates faster: `reader::Coord::new` is now inlined, and header and count fields are read straight from the buffer instead of through a `Cursor`. Previously every coordinate read was a function call from other crates; reading every coordinate of a polygon now takes about half the time (#110).
-- Read the points of a `MultiPoint` faster by inlining the functions that parse each point. Reading every coordinate of a `MultiPoint` now takes about half the time on an Apple M3 and less than a third on x86-64.
 
 ## 0.9.3 - 2026-10-14
 
