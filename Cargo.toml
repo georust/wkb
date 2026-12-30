@@ -32,5 +32,9 @@ harness = false
 name = "brect"
 harness = false
 
+[[bench]]
+name = "coords"
+harness = false
+
 [lib]
 doctest = true
