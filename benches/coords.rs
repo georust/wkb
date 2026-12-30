@@ -63,8 +63,8 @@ type Bounds = [f64; 4];
 
 const EMPTY: Bounds = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
 
-// `inline(always)`, because LLVM otherwise may or may not inline it depending on the reader's code,
-// and then the call dominates the timings.
+// The inlining of these functions is fixed. Otherwise it can change along with the reader's code, and
+// then the timings of loops that the reader's change doesn't touch move too.
 #[inline(always)]
 fn extend(bounds: Bounds, coord: impl CoordTrait<T = f64>) -> Bounds {
     let (x, y) = (coord.x(), coord.y());
@@ -76,6 +76,7 @@ fn extend(bounds: Bounds, coord: impl CoordTrait<T = f64>) -> Bounds {
     ]
 }
 
+#[inline(never)]
 fn line_string_bounds(line: &impl LineStringTrait<T = f64>) -> Bounds {
     let mut bounds = EMPTY;
     for coord in line.coords() {
@@ -84,6 +85,7 @@ fn line_string_bounds(line: &impl LineStringTrait<T = f64>) -> Bounds {
     bounds
 }
 
+#[inline(never)]
 fn polygon_bounds(polygon: &impl PolygonTrait<T = f64>) -> Bounds {
     let mut bounds = EMPTY;
     for ring in polygon.exterior().into_iter().chain(polygon.interiors()) {
@@ -94,6 +96,7 @@ fn polygon_bounds(polygon: &impl PolygonTrait<T = f64>) -> Bounds {
     bounds
 }
 
+#[inline(never)]
 fn multi_point_bounds(points: &impl MultiPointTrait<T = f64>) -> Bounds {
     let mut bounds = EMPTY;
     for point in points.points() {
